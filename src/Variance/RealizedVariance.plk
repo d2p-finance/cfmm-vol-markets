@@ -1,0 +1,80 @@
+use std::core::uint::{u88,try_cast_uint};
+use std::option::unwrap;
+use std::membytes::{
+    membytes_new, membytes, membytes_write
+};
+use TickMoments::TickAverage::{TickAverage, prospectTickAverage};
+use std::constructor::return_runtime;
+
+use custom_utils::cfmm_types::Tick::{
+    AbsDiffTick, AccTick, AvgTickOn, Tick, TickOn, PrevTickOn, TickWord
+};
+use custom_utils::more_regions::storage;
+
+use Variance::TickVariance::{
+    TickVarianceValue, ZeroTickVarianceValue, TickVarianceValueWord,
+    TickVarianceValueFromWord
+};
+
+init {return_runtime();}
+run {@evm_stop();}
+
+// cast keccak vol-markets.TickMoments.tickRealizedVariance
+const TICK_REALIZED_VARIANCE_SLOT = 0x4d7dc81a011157c981c6066adcb913eb647dbd449622e803670aaa8e71abc7f1;
+// cast sig "read_tick_realizedVariance()"
+const READ_TICK_REALIZED_VARIANCE_SELECTOR = 0x885d665b;
+
+// TODO: This needs to be refactored to include Window on the type
+// \(\sigma_{\texttt{RV}} (W) =  \frac{1}{W_{\texttt{len}}} \, \sum_{W_{\texttt{idx} = W_0}}^{W_{\texttt{len}}} ( s (W_{\texttt{idx}})\, - \, s_{\mu} \, (W))^{2}\)
+const RealizedVariance = fn (comptime over: type) type {
+      if over == Tick {
+      	 struct {
+	 	val: TickVarianceValue
+	 }
+      }
+      else {
+      	   @compile_error("over/src not supported for RealizedVariance");
+      }
+};
+
+
+
+
+// =========================== INPUT: TickRealizedVol =================================
+
+
+const ReturnTickRealizedVariance = fn (self :RealizedVariance(Tick)) never {
+      let retBuff: membytes = membytes_new(32);
+      membytes_write(retBuff,0,self);
+      @evm_return(retBuff.ptr,retBuff.length);
+};
+
+
+const StoreTickRealizedVarianceOn = fn (self: RealizedVariance(Tick), on: type) void {
+      if on == storage {
+      	    @evm_sstore(TICK_REALIZED_VARIANCE_SLOT, TickVarianceValueWord(TickRealizedVolTickRealizedVarianceValue(self)));
+	}
+};
+ 
+const TickRealizedVarianceFromWord = fn( W: u256) RealizedVariance(Tick) {
+      RealizedVariance(Tick) { val: unwrap(try_cast_uint(W, TickVarianceValue))}   
+};
+
+const TickRealizedVarianceOn = fn (region: type) RealizedVariance(Tick) {
+      TickRealizedVarianceFromWord(@evm_sload(TICK_REALIZED_VARIANCE_SLOT))
+};
+
+
+
+const TickRealizedVolTickRealizedVarianceValue = fn(tickRealizedVol:RealizedVariance(Tick)) TickVarianceValue {
+      @get_field(tickRealizedVol, "val")      
+};
+
+
+
+// ============================ OUTPUT: TickRealizedVol =================================
+
+
+
+
+
