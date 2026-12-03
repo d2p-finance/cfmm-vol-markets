@@ -1,0 +1,69 @@
+[
+    "Representations": [
+	"StateSpace": {
+	    "responsability": "Defines state transitions and outputs",
+	    "State": {},
+	    "Input": {},
+	    "Output": {},
+	    "A": {},
+	    "B": {},
+	    "C": {},
+	    "D": {}
+	},
+	"TransferFunctions": {
+
+	}
+    ],
+    "Controller": {
+	"responsabilities": [
+	    "Computes control actions",
+	    "Input to State mapping"
+	]
+    },
+    "Regulator": {
+	"responsability": "Computes control actions"
+    },
+    "Actuator": {
+	"responsability": "Applies control inputs"
+    },
+    "Reference": {
+	"responsability": "Maintains desired operating conditions"
+    },
+    
+    "Error": {
+	"responsability": "Difference between {Reference} and {Output}",
+    },
+
+    "Sensor": {
+	"responsability": "Measure {Output}",
+    },
+
+    "Observer": {
+	"responsability": "Reconstructs {State}",
+    },
+    
+    "Disturbance": {
+	"responsability": "External influence",
+    },
+
+    "Estimator": {
+	"responsability": "Estimates unobserved states"
+    },
+
+    "Simulator" : {
+	"responsability": "Evaluates system behavior over time"
+    },
+
+    "Filter": {
+	"responsability": "Input to Output mapping"
+    },
+
+    "Feedback": {
+	"responsability": "State to Input mapping"
+    },
+
+    "InputTransformation" : {
+	""x
+    }
+
+]

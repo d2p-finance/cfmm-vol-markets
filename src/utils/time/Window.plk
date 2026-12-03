@@ -1,0 +1,545 @@
+use custom_utils::more_regions::storage;
+
+use std::core::uint::_type_of;
+use std::membytes::{
+    membytes,membytes_from_ptr,membytes_read_u256 ,membytes_new, membytes_write
+};
+
+use std::option::{unwrap,Some, Option};
+use std::regions::{calldata,memory, code};
+use std::mem::unsafe_mem_write;
+use std::slice::{Slice, get, new};
+use std::core::ops::greater_equals;
+use std::error::{comptime_assert, require};
+use custom_utils::eth::NO_VALUE;
+
+const WindowLen = u256;
+const WindowIdx = u256;
+
+
+const ZeroWindowIdx = fn () WindowIdx {0};
+const ZeroWindowLen = fn() WindowLen {0};
+const NullWindow = fn() WindowV2 {WindowV2 {len:ZeroWindowLen(), idx: ZeroWindowIdx() }};
+
+const NotImplementedWindowV2 = fn() WindowV2 {NullWindow ()};
+
+
+const WindowV2 = struct {
+      len: WindowLen,
+      idx: WindowIdx
+};
+
+
+// note: This is tmp since is unsafe
+const WindowFromRaw = fn (len: WindowLen, idx: WindowIdx) WindowV2{
+      WindowV2 {
+      	       len: len,
+	       idx: idx
+      }     
+};
+
+const WindowLenOnWindow = fn (self: WindowV2)  WindowLen {
+      @get_field(self, "len")    
+};
+
+const WindowIdxOnWindow = fn (self: WindowV2) WindowIdx {
+      @get_field(self, "idx")
+};
+
+
+
+// cast keccak vol-markets.TickMoments.Window
+const WINDOW_SLOT = 0x11a586e09432f3d1b89c99706d3b8f3173c77004ae593e7e676b5ed839be424c;
+
+// cast keccak vol-markets.TickMoments.WindowIdx
+const WINDOW_IDX_SLOT = 0x62e59816d3fa59f018766f653c6e52080b2faaad0607aab8443bce3bd30b9beb;
+
+// cast keccak vol-markets.TickMoments.WindowLen
+
+const WINDOW_LEN_SLOT = 0xaf29b1d5d7c93e886248c45b240c2d77097d4b26430474b9e753eb9470275298;
+
+
+// cast keccak vol-markets.TickMoments.WindowTimestamp
+const WINDOW_TIMESTAMP_SLOT = 0xb4d317bfd410d4a4cde8aaa3843ccbd044b4ba77459c5159832cb582ecdbc5b7;
+
+
+
+// cast keccak vol-markets.TickMoments.WindowTimestampDelta
+const WINDOW_TIMESTAMP_DELTA_SLOT = 0x347efc401acde3e22e7fa67cbd28a71bd5596105f135e6b9cd8fa1cbc8dcc46d;
+
+// cast keccak vol-markets.TickMoments.WindowDelta
+const WINDOW_DELTA_SLOT = 0xccc37775927366fea2cff98096ede6329f2a5742c929bcd0f0a0c94a4ff2337d;
+
+const WindowDeltaOn = fn(region: type) u256 {
+      @evm_sload(WINDOW_DELTA_SLOT)
+};
+
+// cast sig "set_window(uint256)"
+const SET_WINDOW_SELECTOR = 0xdd7afeac;
+
+// cast sig "windowTimestampPack(uint256,uint256,uint256)"
+const WINDOW_TIMESTAMP_PACK_SELECTOR = 0x5b619996;
+
+// cast sig "getWindowLen()"
+
+const GET_WINDOW_LEN_SELECTOR = 0x37331179;
+
+// cast sig "windowDelta(uint8)"
+const WINDOW_DELTA_SELECTOR = 0xba4c7805;
+
+
+const storeWindowLen = fn (region : type, val: u256) void {
+      @evm_sstore(WINDOW_LEN_SLOT, val);
+};
+
+
+const storeWindowDeltaTime = fn (region: type, windowDeltaVal: u256) void {
+      @evm_sstore(WINDOW_TIMESTAMP_DELTA_SLOT, windowDeltaVal);
+};
+
+const storeWindowDelta = fn(region: type, windowDeltaVal: u256) void {
+      @evm_sstore(WINDOW_DELTA_SLOT, windowDeltaVal)
+};
+
+
+
+const SECONDS_FLAG = 1;
+const EVENT_COUNT_FLAG = 0;
+
+const WindowDeltaTimeFrom = fn (region: type) u256 {
+      @evm_sload(WINDOW_TIMESTAMP_DELTA_SLOT)
+};
+
+const WindowDeltaData = struct {
+      len: WindowLen,
+      diff: u256,
+      idx: WindowIdx
+};
+
+const WindowDeltaDataFrom =  fn(region: type, offset: u256) WindowDeltaData {
+      WindowDeltaData {
+      		      len: @evm_calldataload(offset),
+		      diff: WindowDelta(WindowFromRaw(@evm_calldataload(offset),@evm_calldataload(offset+%32))),
+		      idx: @evm_calldataload(offset+%32)
+      }            
+};    
+
+const LOW_128_MASK = 0xffffffffffffffffffffffffffffffff;
+
+const WindowFromRegion = fn(region: type) WindowV2 {
+    let mut window: WindowV2 = NullWindow();
+
+    if region == storage {
+        let word = @evm_sload(WINDOW_SLOT);
+        window = @set_field(window, "len", @evm_shr(128, word));
+        window = @set_field(window, "idx", @evm_and(word, LOW_128_MASK));
+    }
+
+    window
+};
+
+const WindowWord = fn(W: WindowV2) u256 {
+    @evm_or(
+        @evm_shl(128, WindowLenOnWindow(W)),
+        @evm_and(WindowIdxOnWindow(W), LOW_128_MASK)
+    )
+};
+
+
+const WindowTimestamp = u256;
+
+const NoWindowTimestamp = fn () WindowTimestamp {0};
+
+const WindowTimestampOn = fn (region: type) WindowTimestamp {
+      let mut resWindowTimestamp : WindowTimestamp = NoWindowTimestamp();
+      if region == storage {
+      	 resWindowTimestamp = @evm_sload(WINDOW_TIMESTAMP_SLOT);
+      }
+      resWindowTimestamp
+};
+
+const NotImplementedWindowTimestamp = fn () WindowTimestamp { NoWindowTimestamp()};
+const SomeWindowTimestampToWindow = fn (wt: WindowTimestamp) WindowV2 {
+      NotImplementedWindowV2()
+};
+
+const EqWindowTimestamp = fn(wt1: WindowTimestamp, wt2: WindowTimestamp) bool {wt1 == wt2};
+const NeqWindowTimestamp = fn(wt1: WindowTimestamp, wt2: WindowTimestamp) bool {!EqWindowTimestamp(wt1,wt2)};
+
+const UninitializedWindowOn = fn (region: type) bool {
+     EqWindowTimestamp(WindowTimestampOn(region), NoWindowTimestamp())
+};
+
+const WindowTimestampDelta = u256;
+
+const WindowDeltaTimeData = struct {
+      lastTimestamp :WindowTimestamp,
+      timeDiff :WindowTimestampDelta,
+      currentTimestamp :WindowTimestamp
+};
+
+
+const WindowDeltaTimeDataFrom = fn (region: type , offset: u256) WindowDeltaTimeData {
+      if region == calldata {
+      	 WindowDeltaTimeData {
+	 	lastTimestamp: @evm_calldataload(offset),
+		timeDiff: @evm_calldataload(offset+%32),
+		currentTimestamp: @evm_calldataload(offset+%64)
+	 }
+      }
+};
+
+const WindowIsBeingInitializedOnExt = fn(src: u256) bool {
+      let windowBeingInitializedQueryMemBuff: membytes = membytes_new(68);
+      @mstore4(windowBeingInitializedQueryMemBuff.ptr, WINDOW_DELTA_SELECTOR);
+      membytes_write(windowBeingInitializedQueryMemBuff,4,EVENT_COUNT_FLAG);
+      if !@evm_call(@evm_gas(),src, NO_VALUE,windowBeingInitializedQueryMemBuff.ptr, 36,windowBeingInitializedQueryMemBuff.ptr+%36, 32) {
+      	 // cast sig "FailedToQueryWindowIsBeingInitializedOnExt()"
+      	 @mstore4(windowBeingInitializedQueryMemBuff.ptr, 0x7122b49e);
+	 @evm_revert(windowBeingInitializedQueryMemBuff.ptr,4);
+      }
+      let eventCount: u256 = unwrap(membytes_read_u256(windowBeingInitializedQueryMemBuff,36));
+      eventCount == 0
+};
+
+
+const WindowFromRegions = fn(windowLenRegion: $WLR, windowIdxRegion: $WIR) WindowV2 {
+      let mut resWindow: WindowV2 = NullWindow();
+      if @is_tuple(WLR) {
+      	 if @get_field(windowLenRegion, 0) == code {
+	    let windowLenCodeMemBuff: membytes = membytes_new(32);	    				
+	    @evm_codecopy(windowLenCodeMemBuff.ptr, @evm_sub(@evm_codesize(), @get_field(windowLenRegion,1)),32);
+	    resWindow = @set_field(resWindow, "len", unwrap(membytes_read_u256(windowLenCodeMemBuff,0)));	    
+	    }
+      }
+      // todo: intended api is with WIR == storage workable pattern
+      // if WIR == storage {
+       	 let windowIdx : WindowIdx= WindowIdxFromRegion(storage);
+      	 resWindow = @set_field(resWindow, "idx",windowIdx);      	 
+     // }
+      
+      ValidateWindow(resWindow);
+      resWindow
+};
+
+
+const WindowDeltaTimeTuple = tuple{WindowTimestamp, WindowTimestampDelta, WindowTimestamp};
+
+const WindowDeltaTimeTupleFromData = fn( W :WindowDeltaTimeData) WindowDeltaTimeTuple {
+      (@get_field(W, "lastTimestamp"), @get_field(W, "timeDiff"), @get_field(W, "currentTimestamp"))
+};
+
+const WindowDeltaTimeMemory = Slice(memory, u256, Option(u256) {inner: 3, is_some: true});
+
+
+const WindowDeltaTimeMemoryFromData = fn (W: WindowDeltaTimeData ) WindowDeltaTimeMemory {
+	new(memory, WindowDeltaTimeTupleFromData(W))
+};
+
+const WindowDeltaTimeDataFromLastTimestampOnRegion = fn (comptime region: type, LW: WindowTimestamp) WindowDeltaTimeData {
+      let currentWindowTimestamp :WindowTimestamp  = WindowTimestampOn(region);
+      
+      WindowDeltaTimeData {
+      			  lastTimestamp: LW,
+			  timeDiff: @evm_sub(currentWindowTimestamp, LW),
+			  currentTimestamp: currentWindowTimestamp
+      }
+};
+
+const storeWindowOn = fn (W: WindowV2 ,region: type) void {
+      if region == storage {
+      	 @evm_sstore(WINDOW_SLOT, WindowWord(W));
+      	 @evm_sstore(WINDOW_TIMESTAMP_SLOT, @evm_timestamp());
+      }
+};
+
+const storeWindowTimeStampOn = fn(region: type, time: WindowTimestamp) void {
+      @evm_sstore(WINDOW_TIMESTAMP_SLOT, time);
+};
+
+const WindowIdxFromRegion = fn(region : type) WindowIdx {
+      let mut resWindowIndexFromRegion: WindowIdx = ZeroWindowIdx();
+      if region == storage {
+      	 resWindowIndexFromRegion = @evm_sload(WINDOW_IDX_SLOT);
+      }
+      resWindowIndexFromRegion
+};
+
+
+
+const WindowLenFromRegion = fn(region: type) WindowLen {
+      let mut resWindowLenFromRegion: WindowLen = ZeroWindowLen();
+      if region == storage {
+      	 resWindowLenFromRegion = @get_field(WindowFromRegion(storage),"len");
+      }
+      resWindowLenFromRegion
+
+};
+const NoWindowDelta = fn () u256 {0};
+const WindowDelta = fn (W:WindowV2) u256 { @evm_sub(W.len,W.idx)};
+
+const WindowLenOn = fn(region: type) WindowLen {
+      @evm_sload(WINDOW_LEN_SLOT)
+};
+
+const InvalidWindowLen = struct{};
+
+
+const ValidateWindow = fn (reason: $R) void {
+      let mut errorBuffPtr: u256 = @malloc_uninit(4);
+      if R == InvalidWindowLen {
+      	 // cast sig "InvalidWindowLen()"
+      	 @mstore4(errorBuffPtr, 0x46c0ef4a);
+      	 @evm_revert(errorBuffPtr,4);
+      }
+      if R == WindowV2 {
+      	 if @get_field(reason, "idx") > @get_field(reason, "len") {
+	    // cast sig "InvalidWindowIdx()"
+	    @mstore4(errorBuffPtr, 0x0fabbff5);
+	    @evm_revert(errorBuffPtr,4);
+	 }    	 
+      }
+
+      if R == storage {
+      	 if UninitializedWindowOn(storage) {
+	    // cast sig "UninitializedWindow()"
+	    @mstore4(errorBuffPtr, 0x7d04e8e0);
+	    @evm_revert(errorBuffPtr,4);
+	 }
+      }
+};
+
+
+
+const InitializeWindowIdxOnRegion = fn (region: type) void {
+      @evm_sstore(WINDOW_TIMESTAMP_SLOT, @evm_timestamp());
+};
+
+const nextIdx = fn  (W: WindowV2) WindowIdx {
+      let mut resNextIdx: WindowIdx = ZeroWindowIdx();
+      if WindowDelta(W) != 0 {
+      	 resNextIdx = @evm_add(WindowIdxOnWindow(W),1);      	 
+      }
+      resNextIdx
+};
+// @evm_sstore(WINDOW_TIMESTAMP_SLOT, @evm_timestamp());
+
+
+const UpdateWindowTimestampOn = fn (region: type) void {
+      	@evm_sstore(WINDOW_TIMESTAMP_SLOT, @evm_timestamp());
+};
+
+const WindowFinished = fn(self: WindowV2) bool {
+      WindowDelta(self) == NoWindowDelta()
+};
+
+const WindowNotFinished = fn (self: WindowV2) bool {!WindowFinished(self)};
+
+
+// todo: This is somehow buggy because window-len region cannot be assigned if the region is "code" until it gets returned on their runtime.
+const InitializedWindowOnRegions = fn (windowLenRegion: $WLR, windowIdxRegion: $WIR) WindowV2 {
+      let mut initializedWindow: WindowV2 = NullWindow();
+      UpdateWindowTimestampOn(storage);
+      initializedWindow = @set_field(initializedWindow, "idx", ZeroWindowIdx());
+
+     //  if WIR == storage {
+     //  	 UpdateWindowTimestampOn(WIR);
+     // 	 initializedWindow = @set_field(initializedWindow, "idx", ZeroWindowIdx());
+     // }
+     
+     initializedWindow
+};
+
+const UpdateWindowIdxOn = fn (W: WindowV2, region: type) void {
+      @evm_sstore(WINDOW_IDX_SLOT, WindowIdxOnWindow(W));
+};
+
+const UpdatedWindowOnRegions = fn (windowLenRegion: $WLR, windowIdxRegion: $WIR) WindowV2 {
+      let mut updatedWindow: WindowV2 = WindowFromRegions(windowLenRegion, windowIdxRegion);
+      // if WIR == storage {
+      ValidateWindow(storage);
+      UpdateWindowTimestampOn(storage);
+      let _nextIdx: WindowIdx = @evm_add(@get_field(updatedWindow, "idx"),1);
+      updatedWindow =  @set_field(updatedWindow, "idx",_nextIdx);
+      // UpdateWindowIdxOn(updatedWindow,storage);
+      // }
+      ValidateWindow(updatedWindow);
+      @evm_sstore(WINDOW_IDX_SLOT, _nextIdx);
+
+      updatedWindow
+};
+	
+const UpdateWindowOnRegion = fn (region: type) void {
+      if region == storage {
+      	 let mut storedWindow: WindowV2 = WindowFromRegion(storage);
+      	 storedWindow =  @set_field(storedWindow, "idx", nextIdx(storedWindow));
+	 storeWindowOn(storedWindow, storage);
+      }
+};
+
+
+
+
+const INVALID_WINDOW_LEN = 0;
+const WINDOW_LEN_CALLDATA_IDX = 0;
+const WINDOW_NOT_INITIALIZED_INDEX_VAL = 0;
+const STEP_IDX = 1;
+const WINDOW_LEN_ONE = 1;
+const WINDOW_NOT_INITIALIZED_LEN_VAL = 1;
+const WINDOW_UNINITIALIZED = 2;
+const WINDOW_INITIALIZED = 3;
+
+const WindowNotInitialized = struct{};
+const WindowInitialized = struct {};
+
+const WindowCalldata = tuple{ u256, u256};
+const WindowFromCalldataToMemory = Slice(memory, u256, Some(2));
+
+const Window = fn (comptime S: type) type {
+      if (S != WindowNotInitialized) & (S != WindowInitialized) {
+      	 @compile_error("Window: state must be WindowNotInitialized or WindowInitialized");
+      }
+      struct (S) {
+      	    len: u256,
+	    idx: u256
+      }
+};
+
+// =========================== INPUT: Window =================================
+const state_to_word = fn (state: type) u256 {
+      let mut st_ui256: u256 = 0;
+      if state == WindowNotInitialized   { st_ui256 = WINDOW_UNINITIALIZED; }
+      else if state == WindowInitialized { st_ui256 = WINDOW_INITIALIZED; }
+      st_ui256          
+};
+
+const window_len = fn (self: $W) u256 {
+      self.len
+};
+
+const window_idx = fn(self: $W) u256 {
+      self.idx
+};
+
+const window_state = fn (on : type) u256 {
+      let mut windowStateQueried: u256 = WINDOW_UNINITIALIZED;      
+      if on == storage {
+      	 windowStateQueried = @evm_sload(window_state_slot(WINDOW_SLOT));
+      }
+      windowStateQueried
+};
+
+const isWindowInitialized = fn (window: $W) bool {
+      (@evm_gt(window_idx(window),WINDOW_NOT_INITIALIZED_INDEX_VAL) & @evm_gt(window_len(window)),WINDOW_NOT_INITIALIZED_LEN_VAL)
+};
+
+const isNotWindowInitialized = fn(window: $W) bool {
+      !isWindowInitialized (window)
+};
+
+const window_len_slot  = fn(ws: u256) u256 {
+      require(WINDOW_SLOT == ws);
+      WINDOW_SLOT
+};
+
+const window_idx_slot  = fn(ws: u256) u256 {
+      require(WINDOW_SLOT == ws);
+      @evm_add(WINDOW_SLOT,1)
+};
+
+const window_state_slot = fn(ws: u256) u256 {
+      require(WINDOW_SLOT == ws);
+      @evm_add(WINDOW_SLOT,2)
+};
+
+const store_window = fn (window: $W, windowState: type ,to:type) void {
+      if to == storage {
+      	 @evm_sstore(window_len_slot(WINDOW_SLOT), window_len(window));
+	 @evm_sstore(window_idx_slot(WINDOW_SLOT), window_idx(window));
+	 @evm_sstore(window_state_slot(WINDOW_SLOT), state_to_word(windowState));
+      }
+};
+
+const InvalidWindowRuntimeConstructor = struct{};
+
+ const windowRevertEVMDueTo = fn(window: $W) void {
+      let revertBuffer : u256 = @malloc_uninit(4);
+      if @evm_or(@evm_iszero(window_len(window)),@evm_gt(window_idx(window),window_len(window))) {
+      	 // cast sig "InvalidWindowRuntimeConstructor()"
+      	 @mstore4(revertBuffer, 0x1d44e4ed);
+      	 @evm_revert(revertBuffer,4);
+      }
+};
+
+// ============================ OUTPUT: Window =================================
+const nill_window = fn() Window(WindowNotInitialized) {
+      Window(WindowNotInitialized) { len: WINDOW_NOT_INITIALIZED_LEN_VAL, idx: WINDOW_NOT_INITIALIZED_INDEX_VAL }
+};
+
+const proposedWindow = fn(len :u256, idx: u256) Window(WindowNotInitialized) {
+      Window(WindowNotInitialized) {len: len, idx: idx}
+};
+
+const window_on = fn (on: type) Window(WindowInitialized){
+      let mut window: Window(WindowInitialized) = prospectWindow();
+      if on == storage {
+      	 window = Window(WindowInitialized) {len: @evm_sload(window_len_slot(WINDOW_SLOT)), idx: @evm_sload(window_idx_slot(WINDOW_SLOT))};
+      }
+      window
+};
+
+const build_window = fn(from: $O) Window(WindowNotInitialized) {
+      let mut windowLenBuilt: u256 = WINDOW_NOT_INITIALIZED_LEN_VAL;
+      let mut windowIdxBuilt: u256 = WINDOW_NOT_INITIALIZED_INDEX_VAL;
+      
+      if O == WindowCalldata {
+      	 let windowMemory: WindowFromCalldataToMemory = new(memory, from);
+      	 windowLenBuilt = unwrap(get(windowMemory, WINDOW_LEN_CALLDATA_IDX));
+     }
+
+     windowRevertEVMDueTo(proposedWindow(windowLenBuilt,windowIdxBuilt));
+     Window(WindowNotInitialized) { len: windowLenBuilt, idx: windowIdxBuilt } 
+};
+
+const prospectWindow = fn() Window(WindowInitialized) {
+      Window(WindowInitialized) {len: WINDOW_LEN_ONE, idx: WINDOW_NOT_INITIALIZED_LEN_VAL}
+};
+
+const update_window = fn(on: type) Window(WindowInitialized) {
+      let mut windowUpdated: Window(WindowInitialized) = prospectWindow();
+      if on == storage {
+      	 @evm_sstore(window_state_slot(WINDOW_SLOT),WINDOW_INITIALIZED);
+      	 let mut currentWindow : Window(WindowInitialized) = window_on(on);
+      	 if @evm_lt(window_idx(currentWindow),window_len(currentWindow)) {
+	     let idx : u256 = @evm_add(window_idx(currentWindow), STEP_IDX);
+	     @evm_sstore(window_idx_slot(WINDOW_SLOT),idx);
+	     windowUpdated = Window(WindowInitialized) {len: window_len(currentWindow), idx: idx};
+	     if @evm_eq(idx, window_len(currentWindow)) {
+	     	 restart_window(on);
+	     }
+	 }
+
+	 if @evm_eq(window_idx(currentWindow),window_len(currentWindow)) {
+	    windowUpdated = Window(WindowInitialized) {len: window_len(currentWindow), idx: window_idx(currentWindow)};
+	    restart_window(on);
+	 }
+      };
+      windowUpdated
+};
+
+
+// windowIdx is starticg from 0 and
+const restart_window = fn (on: type) Window(WindowNotInitialized) {
+      if on == storage {
+      	 @evm_sstore(window_idx_slot(WINDOW_SLOT),window_idx(nill_window()));
+      	 store_window(nill_window(),WindowNotInitialized,on);
+      }
+      nill_window()
+};
+
+const initialize_window = fn(on: type) Window(WindowInitialized) {
+      if on == storage {
+      	 @evm_sstore(window_state_slot(WINDOW_SLOT), WINDOW_INITIALIZED);
+	 update_window(on)
+      }    
+};

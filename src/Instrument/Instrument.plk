@@ -1,0 +1,237 @@
+use custom_utils::more_regions::storage;
+use custom_utils::cfmm_types::Tick::Tick;
+use custom_utils::cfmm_types::TickSpacing::{
+    tickSpacingOn, tickSpacingWord, notYetTickSpacing
+};
+use Exposure::Exposure::{
+    Range, tickRangeFromTickWords, Exposure
+};
+use Instrument::InstrumentMemory::InstrumentMemory;
+use std::slice::at;
+
+use std::membytes:: {
+    membytes, membytes_write
+};
+
+use std::constructor::return_runtime;
+
+init {return_runtime();}
+run {@evm_stop();}
+
+
+const InstrumentWord = u256;
+use custom_utils::cfmm_types::Market::MarketId;
+use custom_utils::cfmm_types::TickSpacing::TickSpacing;
+use custom_utils::cfmm_types::Asset::Asset;
+use std::option::Option;
+use Instrument::Ensemble::Ensemble;
+use Variance::InputVariance::InputVariance;
+use Instrument::Signal::Signal;
+use custom_utils::protocol_integrations::PanopticV2Consumer::panoptic;
+
+// \(\mathcal{I}_{(\, \texttt{protocol}, \, z\, , \, M(x)\, )} \, \Big (\mathcal{E} , \cdots\, \Big)\)
+const InstrumentV2 = fn (protocol: type ,asset :Asset, marketId : MarketId) type {
+      struct (protocol) {
+      	     asset: Asset,
+	     market: MarketId,
+	     ensemble: Ensemble,
+	     add: Option(u256) // here goes vegoid for Panoptic V2
+     }
+};
+
+// TODO: To be filled in \((\omega_{\iota}, \omega_{s_K})\)
+const InstrumentParams = struct{};
+// \(\mathcal{I}_{(\, \texttt{protocol}, \, z\, , \, M(x)\, )} \Big (\mathcal{E}\, \Big (\sigma_K, W\Big)\, ;\, N_{\sigma}\Big )\)
+
+const tbd_instrument =  fn (input_sigma: InputVariance(Signal), N_s : Exposure) InstrumentV2 {
+      
+};
+
+const TickSpacingOnInstrument = fn(instrument: $I) TickSpacing {
+      // todo: This is a placeholder
+      notYetTickSpacing()     
+};
+
+const protocolOnInstrument = fn(self: $I) type {
+      // TODO: This is a placeholder 
+      panoptic                 
+};
+
+const marketOnInstrument = fn (self: $I) MarketId {
+      //TODO:  This is a place holder
+      0
+};
+
+
+
+// cast keccak vol-markets.Instrument
+const INSTRUMENT_SLOT = 0x5fe379eadf961f93313dfc3c6b408e3ac1daa5bcbd88a644f0a30eb30a02f9f4;
+
+
+// cast sig "startReplication()"
+const START_REPLICATION_SELECTOR = 0x7a8c874b;
+
+// cast sig "instrument()"
+const READ_INSTRUMENT_SELECTOR = 0x5767d534;
+
+const initIdx = fn () u256 { 0 };
+
+
+const Instrument = u256;
+const notYetInstrument = fn () Instrument {0};
+
+// ===================== INPUT: Instrument ==================================
+
+const store_instrument = fn(instrument :Instrument, on: type) void {
+      if on == storage {
+      	 @evm_sstore(INSTRUMENT_SLOT, instrument);
+      }
+};
+
+const EqInstrument = fn ( i1 : Instrument, i2: Instrument) bool {i1 == i2};
+
+const NeqInstrument = fn ( i1 : Instrument, i2: Instrument) bool { !(EqInstrument(i1,i2))};
+
+//  ========================= STATE : Instrument ============================
+const MarketAssigned = fn (self: Instrument) bool {
+      NeqInstrument(self,notYetInstrument())
+};
+
+
+const LogMarketAssigned = struct {};
+const LogInstrumentInitialized = struct {};
+
+const instrumentUnderlyingMarketId = fn (self: Instrument) u256 {
+      self & 0xffffffffffffffff
+};
+
+const log_instrument = fn (self: Instrument, evt: type) void {
+      let logMemPtr: u256 = @malloc_uninit(32);
+      if evt == LogMarketAssigned {
+      	 @mstore32(logMemPtr, instrumentUnderlyingMarketId(self));
+      	 @evm_log1(logMemPtr, 32, @keccak256_cbytes("MarketAssigned(uint64)"));
+      }
+
+      else if evt == LogInstrumentInitialized {
+      	   @mstore32(logMemPtr,ArbitraryValidInstrumentInitializer());
+	   @evm_log1(logMemPtr, 32, @keccak256_cbytes("InitializeInstrument(uint24)"));
+      	   // what initializes the instrument is the option ratio, so this is what get's logged
+      	   // along with the token id
+      }
+};
+
+
+
+// ===================== OUTPUT : Instrument ===============================
+const instrumentWord = fn (ins: Instrument) u256 {ins}; 
+
+// TODO: In caps 
+const InstrumentOn = fn (on: type) Instrument {
+      let mut resInstrument: Instrument = notYetInstrument();
+      if on == storage {
+      	 resInstrument = @evm_sload(INSTRUMENT_SLOT); 
+      }
+      resInstrument
+};
+
+const instrumentReturnEVM = fn () never {
+      let ret: u256 = @malloc_uninit(32);
+      @mstore32(ret, InstrumentOn(storage));
+      @evm_return(ret, 32);
+};
+
+const instrumentRevertEVM = fn () void {
+      if !MarketAssigned(InstrumentOn(storage)) {
+      	 // cast sig "MarketNotAssigned()"
+      	 let buff: u256 = @malloc_uninit(4);
+      	 @mstore4(buff, 0xd10485d2);
+      	 @evm_revert(buff, 4);
+      }
+};
+
+const assignMarketToInstrument = fn (on: type, marketIdWord :u256) Instrument {
+      let mut instrument: Instrument = notYetInstrument();
+      instrument = instrument+%marketIdWord;
+      instrument
+};
+
+const InitializeInstrumentInitializer = u256;
+// from now what is known is that is greater than 0
+
+// TODO: This maps to the option ratio
+const ArbitraryValidInstrumentInitializer = fn () InitializeInstrumentInitializer {
+      1
+};
+
+const initializeInstrument = fn (self: Instrument , v: InitializeInstrumentInitializer) Instrument {
+      let mut initializedInstrumentOn: Instrument = notYetInstrument();
+      if MarketAssigned(self) {
+      	 initializedInstrumentOn = self +% @evm_shl(
+	      64 +% (@evm_mul(initIdx(), 48) +% 1),
+	      @evm_mod(v, 128)
+	 );
+      }
+      initializedInstrumentOn
+};
+
+const instrumentFromInstrumentMemory = fn (instrumentMemory: InstrumentMemory) Instrument {
+      at(instrumentMemory,0)      
+};
+
+// TODO: From now these two types only have a single argument, but when more legs are allowed
+// they need to have more
+const InstrumentOrientationValue = u256;
+
+const InstrumentOrientation = fn (self: Instrument) InstrumentOrientationValue {
+      // this is the equivalent (from now) to tokenType on leg index 0
+      @evm_shr(
+	     self,
+	     @evm_mod(@evm_add(64,@evm_add(@evm_mul(initIdx(),48),9)),2)
+      )
+};
+const InstrumentOrientationMemory = fn (self: Instrument, on: membytes, where: u256) membytes {
+      membytes_write(on, where, InstrumentOrientation(self));
+      on
+};
+const InstrumentDirectionValue = u256;
+const InstrumentDirection = fn (self: Instrument) InstrumentDirectionValue {
+      // this is the equivalent (from now) to isLong on leg index 0
+      @evm_shr(
+	     self,
+	     @evm_mod(@evm_add(64,@evm_add(@evm_mul(initIdx(),48),8)),2)
+      )
+};
+
+const InstrumentDirectionMemory = fn (self: Instrument, on: membytes, where: u256) membytes {
+      membytes_write(on, where, InstrumentDirection(self));
+      on
+};
+
+// TODO: This is tmp only a test uitil convention
+
+const SomeLegZeroInstrumentWidth = fn(self:Instrument, width :u256) Instrument {
+      self+% @evm_shl(
+      	     64+%(@evm_mul(initIdx(),48)+%36),
+	     @evm_mod(width,4096)
+      )
+};
+
+const InstrumentWidth = fn (self: Instrument) u256 {
+      @evm_shr(64 +% (@evm_mul(initIdx(), 48) +% 36), self) & 0xfff
+};
+
+const InstrumentStrike = fn (self: Instrument) u256 {
+      @evm_signextend(2, @evm_shr(64 +% (@evm_mul(initIdx(), 48) +% 12), self) & 0xffffff)
+};
+
+/// Panoptic getTicks: lo = strike - floor(w*ts/2), hi = strike + ceil(w*ts/2)
+const TickRangeFromInstrument = fn (self: Instrument) Range(Tick) {
+      let ts: u256 = tickSpacingWord(tickSpacingOn(storage));
+      let span: u256 = InstrumentWidth(self) *% ts;
+      let rangeDown: u256 = span </ 2;
+      let rangeUp: u256 = span +/ 2;
+      let strike: u256 = InstrumentStrike(self);
+      tickRangeFromTickWords(strike -% rangeDown, strike +% rangeUp)
+};
+
+
