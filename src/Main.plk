@@ -1,0 +1,407 @@
+use std::constructor::return_runtime;
+use std::slice::{new,len};
+use std::regions::{
+    memory, calldata
+};
+
+use custom_utils::more_regions::storage;
+use custom_utils::eth::NO_VALUE;
+use custom_utils::protocol_integrations::UniswapV4Consumer::{
+    POOL_MANAGER_SLOT, SET_POOL_MANAGER_SELECTOR,
+    storePoolManager, loadPoolManager, uniswap
+};
+use custom_utils::protocol_integrations::PanopticV2Consumer::{
+    POSITION_MANAGER_SLOT, SET_POSITION_MANAGER_SELECTOR, VEGOID_DEFAULT,
+    storePositionManager , positionManagerOn, panoptic
+};
+use custom_utils::cfmm_types::Tick::{
+    NeqTick, READ_TICK_SELECTOR, SET_TICK_SELECTOR, Tick, TickCalldata,
+    build_tick, store_tick,store_prev_tick,TickOn, tickReturnEVM, TickWord
+};
+use custom_utils::cfmm_types::TickSpacing::{
+    READ_TICK_SPACING_SELECTOR, SET_TICK_SPACING_SELECTOR,
+    TickSpacing, TickSpacingCalldata, build_tickSpacing, store_tickSpacing,
+    tickSpacingOn, tickSpacingReturnEVM, tickSpacingRevertEVMDueTo,
+    tickSpacingVal, tickSpacingWord
+};
+use custom_utils::cfmm_types::SqrtPrice::{
+    NeqSqrtPrice,SqrtPrice,
+    EqSqrtPrice, nullSqrtPrice, slot0SqrtPriceOnLocalAsset,
+    sqrtPriceFromTick, sqrtPriceWord
+};
+use custom_utils::time::Window::{
+    SET_WINDOW_SELECTOR, Window, WindowCalldata, WindowInitialized,
+    WindowNotInitialized, build_window, state_to_word, store_window,
+    window_idx
+};
+use TickMoments::TickAverage::{
+    READ_TICK_AVERAGE_SELECTOR, TickAverage, store_tickAverage,
+    tickAverageReturnEVM, tickAverageWindow, update_average
+};
+
+use Variance::RealizedVariance::{
+    READ_TICK_REALIZED_VARIANCE_SELECTOR, RealizedVariance,
+    StoreTickRealizedVarianceOn
+};
+
+use custom_utils::cfmm_types::Asset::{
+    AssetCalldata, storeAsset,
+    SET_PAIR_SELECTOR, SELECT_ASSET_SELECTOR
+};
+use custom_utils::cfmm_types::Market::{
+    MarketMemory, MarketKeyMemoryFrom, GET_MARKET_KEY_SELECTOR
+};
+
+use sys::sys::{
+    SYS_SLOT, SET_SYS_SELECTOR
+};
+use sys::observer::UPDATE_TICK_SELECTOR;
+
+// TODO: To be replaced by sys
+use ProtocolSync::AlignCalldata::{
+    AlignCalldata, completeAlignTickCalldata, partialAlignTickCalldata
+};
+
+// TODO: To be replaced by sys
+use ProtocolSync::AlignTick::{
+    ALIGNER_SLOT, SET_TICK_ALIGNER_SELECTOR, requestTickAlignment
+};
+use sys::controller::{CONTROLLER_SLOT, SET_CONTROLLER_SELECTOR};
+
+use Premium::PremiumRate::{
+    SET_PREMIUM_RATE_SELECTOR, READ_PREMIUM_RATE_SELECTOR,
+    StoredPremiumRateOn, NoReturnPremiumRate,
+    ReturnPremiumRate, PremiumRateOn
+};
+
+use Premium::Premium::{
+    ASSET_PREMIUM_SELECTOR, ReturnPremium, AssetPremiumOnProtocolWithInstrument,
+    ASSET_PREMIUM_ON_PROTOCOL_WITH_INSTRUMENT_SELECTOR,
+    AssetPremiumFromUtilizationAndPremiumRate
+};
+
+use Utilization::Utilization::UtilizationOn;
+
+
+use Instrument::Instrument::{
+    Instrument, assignMarketToInstrument, store_instrument,
+    LogMarketAssigned, log_instrument, LogInstrumentInitialized,
+    READ_INSTRUMENT_SELECTOR, START_REPLICATION_SELECTOR,
+    instrumentReturnEVM, instrumentRevertEVM,
+    instrumentFromInstrumentMemory, InstrumentOn
+};
+
+use Instrument::InstrumentMemory :: {
+    InstrumentMemory, loadInstrumentMemory, initializeInstrumentMemory,
+    ExposureMemoryEffectOnInstrumentMemory
+};
+
+use Instrument::InstrumentCustodian::SAVE_INSTRUMENT_SELECTOR;
+
+use Exposure :: ExposureMemory :: {
+    ExposureMemory ,exposureMemory
+};
+
+use Exposure :: Exposure::ArbitraryExposure;
+
+init {
+    return_runtime();
+}
+
+run {
+    let selector = @evm_shr(224, @evm_calldataload(0));
+
+    // ===================== TICK ===============================
+    if selector == READ_TICK_SELECTOR {
+       if @evm_extcodesize(@evm_sload(SYS_SLOT)) > 0 {
+       	  let buff: u256 = @malloc_uninit(4);
+	  @mstore4(buff, READ_TICK_SELECTOR);
+	  let retBuff: u256 = @malloc_uninit(32);
+	  if !@evm_staticcall(@evm_gas(), @evm_sload(SYS_SLOT), buff, 4, retBuff, 32) {
+	     // cast sig "FailedToReadTickOnSys()"
+	     @mstore4(buff, 0xf1b159ca);
+	     @evm_revert(buff, 4);
+	  }
+	  @evm_return(retBuff, 32);
+       }
+       tickReturnEVM();
+    }
+
+    else if selector == SET_TICK_SELECTOR {
+	 tickSpacingRevertEVMDueTo(storage);
+    	 let tickCalldata: TickCalldata = (@evm_calldataload(4),tickSpacingWord(tickSpacingOn(storage)));
+
+	 
+	 let tick :Tick = build_tick(tickCalldata);
+	 let poolManager: u256 = @evm_sload(POOL_MANAGER_SLOT);
+	 let positionManager: u256 = @evm_sload(POSITION_MANAGER_SLOT);
+	 let currentSlot0SqrtPriceOnPoolManager: SqrtPrice =  slot0SqrtPriceOnLocalAsset();
+    	 if EqSqrtPrice(currentSlot0SqrtPriceOnPoolManager, nullSqrtPrice()) {
+	    let marketMemory: MarketMemory = MarketKeyMemoryFrom(storage);
+	    let mut initMemPtr: u256 = @malloc_uninit(228);
+	    // cast sig "initialize((address,address,uint24,int24,address),uint160)"
+	    @mstore4(initMemPtr, 0x6276cbbe);
+	    @mcopy(initMemPtr +% 4, marketMemory.ptr, 160);
+	    @mstore32(initMemPtr +% 164, sqrtPriceWord(sqrtPriceFromTick(tick)));
+
+	    if !@evm_call(@evm_gas(), poolManager, NO_VALUE, initMemPtr, 196, initMemPtr +% 196, 32) {
+	      	 // cast sig "UnableToInitializeMarket()"
+	      	 @mstore4(initMemPtr, 0x793dad28);
+		 @evm_revert(initMemPtr, 4);
+	    }
+	    // TODO: This can be better typed
+	    if @mload32(initMemPtr +% 196) != TickWord(tick) {
+	      	 // cast sig "TickMismatchOnInitialize()"
+	      	 @mstore4(initMemPtr, 0xa89ef96f);
+		 @evm_revert(initMemPtr, 4);
+	    }
+	    // cast sig "initializeAMMPool((address,address,uint24,int24,address),uint8)"
+	    @mstore4(initMemPtr, 0x8ded7bcb);
+	    @mstore32(initMemPtr +% 164, VEGOID_DEFAULT);
+	    if !@evm_call(@evm_gas(), positionManager, NO_VALUE, initMemPtr, 196, initMemPtr +% 196, 32) {
+	      	 // cast sig "UnableToInitializePositionManager()"
+	      	 @mstore4(initMemPtr, 0x218225e8);
+		 @evm_revert(initMemPtr, 4);
+	    }
+	    let instrument: Instrument= assignMarketToInstrument(storage, @mload32(initMemPtr +% 196));
+
+
+	    let updatedTickAvg : TickAverage(WindowInitialized) = update_average(storage,tick);
+
+	    store_instrument(instrument, storage);
+	    log_instrument(instrument, LogMarketAssigned);
+	    store_prev_tick(tick, storage);
+	    store_tick(tick, storage);
+	    if @evm_extcodesize(@evm_sload(SYS_SLOT)) > 0 {
+	      	 let buff: u256 = @malloc_uninit(68);
+	      	 @mstore4(buff, UPDATE_TICK_SELECTOR);
+	      	 @mstore32(buff +% 4, TickWord(tick));
+	      	 @mstore32(buff +% 36, TickWord(tick));
+	      	 if !@evm_call(@evm_gas(), @evm_sload(SYS_SLOT), NO_VALUE, buff, 68, 0, 0) {
+	      	    // cast sig "FailedToUpdateTickOnSys()"
+	      	    @mstore4(buff, 0xcd684a7a);
+	      	    @evm_revert(buff, 4);
+	      	 }
+	    }
+	    store_tickAverage(updatedTickAvg,storage);
+	    // let updatedTickRealizedVol: RealizedVariance(Tick) = UpdatedTickRealizedVarianceOn(
+	    // 	storage,
+	    // 	window_idx(tickAverageWindow(updatedTickAvg))
+	    // );
+	    
+	    // StoreTickRealizedVarianceOn(updatedTickRealizedVol,storage);
+	    
+	 }
+
+	 else if NeqSqrtPrice(currentSlot0SqrtPriceOnPoolManager, nullSqrtPrice()) {
+	   let updatedTickAvg : TickAverage(WindowInitialized) = update_average(storage,tick);
+	   let mut prevTick: Tick = TickOn(storage);
+	   if @evm_extcodesize(@evm_sload(SYS_SLOT)) > 0 {
+	      	 let buff: u256 = @malloc_uninit(4);
+	      	 @mstore4(buff, READ_TICK_SELECTOR);
+	      	 let retBuff: u256 = @malloc_uninit(32);
+	      	 if !@evm_staticcall(@evm_gas(), @evm_sload(SYS_SLOT), buff, 4, retBuff, 32) {
+	      	    // cast sig "FailedToReadTickOnSys()"
+	      	    @mstore4(buff, 0xf1b159ca);
+	      	    @evm_revert(buff, 4);
+	      	 }
+	      	 prevTick = @set_field(prevTick, "val", @mload32(retBuff));
+	      	 prevTick = @set_field(prevTick, "ts", tickSpacingOn(storage));
+	   } else {
+	      	 store_prev_tick(prevTick, storage);
+	      	 store_tick(tick,storage);
+	   }
+	   if NeqTick(prevTick, tick) {
+	      let alignTickCalldata: AlignCalldata = completeAlignTickCalldata(partialAlignTickCalldata(prevTick), tick);
+	      if @evm_extcodesize(@evm_sload(SYS_SLOT)) > 0 {
+	      	 let buff: u256 = @malloc_uninit(68);
+	      	 @mstore4(buff, UPDATE_TICK_SELECTOR);
+	      	 @mstore32(buff +% 4, TickWord(prevTick));
+	      	 @mstore32(buff +% 36, TickWord(tick));
+	      	 if !@evm_call(@evm_gas(), @evm_sload(SYS_SLOT), NO_VALUE, buff, 68, 0, 0) {
+	      	    // cast sig "FailedToUpdateTickOnSys()"
+	      	    @mstore4(buff, 0xcd684a7a);
+	      	    @evm_revert(buff, 4);
+	      	 }
+	      } else if @evm_extcodesize(@evm_sload(ALIGNER_SLOT)) > 0 {
+	      	 requestTickAlignment(alignTickCalldata);
+	      }
+	    }
+			
+	   store_tickAverage(updatedTickAvg,storage);
+	 //   let updatedTickRealizedVol: RealizedVariance(Tick) = UpdatedTickRealizedVarianceOn(
+	 //   	storage,
+	 // 	window_idx(tickAverageWindow(updatedTickAvg))
+	 //   );
+	 //   StoreTickRealizedVarianceOn(updatedTickRealizedVol,storage);
+	 }
+	 
+	@evm_return(@malloc_uninit(0), 0);
+    }
+
+    // ===================== TICK_AVERAGE ===============================
+    else if selector == READ_TICK_AVERAGE_SELECTOR {
+      tickAverageReturnEVM();
+    }
+
+    // ===================== TICK_REALIZED_VARIANCE ===============================
+    // else if selector == READ_TICK_REALIZED_VARIANCE_SELECTOR {
+    //  ReturnRealizedVariance(Tick);      
+    // }
+
+    // ===================== TICK_SPACING ===============================
+    else if selector == READ_TICK_SPACING_SELECTOR {
+        tickSpacingReturnEVM();  
+    }
+
+    else if selector == SET_TICK_SPACING_SELECTOR {
+      	 let tickSpacingCalldata: TickSpacingCalldata = (tickSpacingVal(@evm_calldataload(4)),);
+	 let tickSpacing: TickSpacing = build_tickSpacing(tickSpacingCalldata);
+	 store_tickSpacing(tickSpacing,storage);
+	 @evm_return(@malloc_uninit(0), 0);
+    }
+
+    // ===================== WINDOW ===============================
+    else if selector == SET_WINDOW_SELECTOR {
+       let windowCalldata: WindowCalldata = (
+           @evm_calldataload(4),
+           state_to_word(WindowNotInitialized)
+       );
+       let window: Window(WindowNotInitialized) = build_window(windowCalldata);
+       store_window(window,WindowNotInitialized,storage);
+       @evm_return(@malloc_uninit(0), 0);
+    }
+
+    // ===================== ASSET / PAIR ===============================
+    else if selector == SET_PAIR_SELECTOR {
+    	 let asstIdx: u256 = @evm_calldataload(68);
+    	 let assetCalldata: AssetCalldata = (@evm_calldataload(4),@evm_calldataload(36), if asstIdx == 0 {false} else {true});
+	 storeAsset(assetCalldata,storage);
+	 let retBuff: u256 = @malloc_zeroed(32);
+	 @evm_return(retBuff,32);
+    }
+
+    else if selector == GET_MARKET_KEY_SELECTOR {
+    	 let marketMemory: MarketMemory = MarketKeyMemoryFrom(storage);
+	 let payloadLen: u256 = len(marketMemory) * 32;
+	 let ret: u256 = @malloc_uninit(64 + payloadLen);
+	 @mstore32(ret, 0x20);
+	 @mstore32(ret +% 32, payloadLen);
+	 @mcopy(ret +% 64, marketMemory.ptr, payloadLen);
+    	 @evm_return(ret, 64 + payloadLen);
+    }
+
+    else if selector == SELECT_ASSET_SELECTOR {
+    // TODO: This integrates with instrument to set the asset there
+    // one can pass an address or a relative position on the market key
+    	 @evm_return(@malloc_uninit(0), 0);    	 
+    }
+
+    // ===================== PREMIUM ===============================
+    else if selector == SET_PREMIUM_RATE_SELECTOR {
+    	 NoReturnPremiumRate(StoredPremiumRateOn(storage,calldata));
+    }
+
+    else if selector == READ_PREMIUM_RATE_SELECTOR {
+    	 ReturnPremiumRate(StoredPremiumRateOn(storage, storage));
+    }
+
+    else if selector == ASSET_PREMIUM_ON_PROTOCOL_WITH_INSTRUMENT_SELECTOR {
+    	 ReturnPremium(AssetPremiumOnProtocolWithInstrument(panoptic, @evm_calldataload(4), InstrumentOn(storage)));
+    }
+
+    else if selector == ASSET_PREMIUM_SELECTOR {
+    	 ReturnPremium(AssetPremiumFromUtilizationAndPremiumRate(@evm_calldataload(4),UtilizationOn(storage), PremiumRateOn(storage)));
+    }
+
+    // ===================== CONTROLLER ===============================
+    else if selector == SET_CONTROLLER_SELECTOR {
+    	 let controllerRaw : u256 = @evm_calldataload(4);
+    	 @evm_sstore(CONTROLLER_SLOT, controllerRaw);
+	 let setControllerMemBuffPtr: u256 = @malloc_uninit(36);
+	 @mstore4(setControllerMemBuffPtr,SET_POOL_MANAGER_SELECTOR);
+		
+	 @mstore32(setControllerMemBuffPtr+%4,loadPoolManager());
+	 if !@evm_call(@evm_gas(), controllerRaw ,NO_VALUE,setControllerMemBuffPtr,36,0,0) {
+	    // cast sig "FailedToStorePoolManagerOnController()" 
+	    @mstore4(setControllerMemBuffPtr, 0x16cac8cb);
+	    @evm_revert(setControllerMemBuffPtr,4);
+	 }
+
+	 let retBuff: u256 = @malloc_zeroed(32);
+	 @evm_return(retBuff,32);
+    }
+    // TODO: This will eventually replace ALIGN_TICK
+    else if selector == SET_SYS_SELECTOR {
+    	 @evm_sstore(SYS_SLOT, @evm_calldataload(4));    	 
+    	 let retBuff: u256 = @malloc_zeroed(32);
+	 @evm_return(retBuff,32);
+
+    }
+    // ===================== ALIGN_TICK ===============================
+    else if selector == SET_TICK_ALIGNER_SELECTOR {
+    	 @evm_sstore(ALIGNER_SLOT, @evm_calldataload(4));    	 
+    	 let retBuff: u256 = @malloc_zeroed(32);
+	 @evm_return(retBuff,32);
+    }
+
+    // ===================== UNISWAP_V4 ===============================
+    else if selector == SET_POOL_MANAGER_SELECTOR {
+    	 @evm_sstore(POOL_MANAGER_SLOT, @evm_calldataload(4));
+	 @evm_return(@malloc_zeroed(32), 32);
+    }
+
+    // ===================== PANOPTIC_V2 ===============================
+    else if selector == SET_POSITION_MANAGER_SELECTOR {
+    	 storePositionManager(@evm_calldataload(4));
+	 @evm_return(@malloc_zeroed(32), 32);
+    }
+
+    // ===================== INSTRUMENT ===============================
+    else if selector == READ_INSTRUMENT_SELECTOR {
+    	 instrumentReturnEVM();
+    }
+
+    // ===================== START_REPLICATION ===============================
+    else if selector == START_REPLICATION_SELECTOR {
+    	 instrumentRevertEVM();
+	 let replicationMemBuffPtr: u256 = @malloc_uninit(548);
+	 
+	 let marketMemory: MarketMemory = MarketKeyMemoryFrom(storage);
+	 @mstore32(replicationMemBuffPtr+%4, 160);
+
+	 let mut instrumentMemory: InstrumentMemory = initializeInstrumentMemory(loadInstrumentMemory(storage));
+	 
+	 let exposure: ExposureMemory = exposureMemory(ArbitraryExposure(memory));
+	 instrumentMemory = ExposureMemoryEffectOnInstrumentMemory(instrumentMemory, exposure);
+	 store_instrument(instrumentFromInstrumentMemory(instrumentMemory), storage);
+	 
+	 @mcopy(replicationMemBuffPtr+%36,instrumentMemory.ptr,32);
+	 @mcopy(replicationMemBuffPtr+%68,exposure.ptr,96);
+	 @mstore32(replicationMemBuffPtr+%164, 160);
+	 @mcopy(replicationMemBuffPtr+%196,marketMemory.ptr,@mload32(replicationMemBuffPtr+%164));
+	 // cast sig "mintTokenizedPosition(bytes,uint256,uint128,int24,int24)"
+	 @mstore4(replicationMemBuffPtr, 0x41a058ef);
+
+	 if !@evm_call(@evm_gas(),positionManagerOn(storage),NO_VALUE,replicationMemBuffPtr,356, replicationMemBuffPtr+%356,192) {
+	    // cast sig "FailedToStartReplication()"
+	    @mstore4(replicationMemBuffPtr,0x5f7e0668);
+	    @evm_revert(replicationMemBuffPtr,4);
+	 }
+
+	 log_instrument(instrumentFromInstrumentMemory(instrumentMemory), LogInstrumentInitialized);
+	
+	 @evm_return(@malloc_uninit(0), 0);
+	 
+    }
+
+    else if selector == SAVE_INSTRUMENT_SELECTOR {
+    	 let ret: u256 = @malloc_zeroed(32);
+	 @mstore4(ret, SAVE_INSTRUMENT_SELECTOR);
+	 @evm_return(ret, 32);
+    }
+    
+    else {
+      @evm_revert(@malloc_uninit(0), 0);
+    }
+}    

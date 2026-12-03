@@ -1,0 +1,17 @@
+use custom_utils::cfmm_types::Tick::Tick;
+use custom_utils::cfmm_types::SqrtPrice::{sqrtPriceWord, sqrtPriceFromTick};
+
+const TickDirection = bool;
+
+// =========================== INPUT: TickDirection =================================
+
+// ============================ OUTPUT: TickDirection =================================
+// TODO: tmp
+const notTickDirection = fn () TickDirection {
+      false
+};
+
+const precedesTick = fn (ref: Tick, target: Tick) TickDirection {
+      // TODO: From now this is the comparison, future version must be a native equivalent comparison
+      sqrtPriceWord(sqrtPriceFromTick(target)) < sqrtPriceWord(sqrtPriceFromTick(ref))
+};
